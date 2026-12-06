@@ -831,6 +831,11 @@ stdenvNoCC.mkDerivation (finalAttrs: {
                       + "                  --replace-fail 'exec /usr/lib/omarchy-screensaver/omarchy-screensaver \"$@\"' 'exec ${omarchy-screensaver}/lib/omarchy-screensaver/omarchy-screensaver \"$@\"'"
                     )}
 
+                    # The lock screen blanked the panel five seconds after input stopped,
+                    # and on NVIDIA every wake from that is a modeset plus a VT switch --
+                    # keystrokes typed while it woke. A minute, and never while the
+                    # password field has text in it.
+                    patch -d "$out/share/omarchy" -p1 --forward --fuzz=0 < ${./lock-blank-five-seconds.patch}
                     # The channel splice goes in front of the FIRST pacman grep, not before the final comparison.
                     # Why: pkgs/AGENTS.md#version-channel-reads-nixos-version
                     substituteInPlace $out/share/omarchy/bin/omarchy-version-channel \

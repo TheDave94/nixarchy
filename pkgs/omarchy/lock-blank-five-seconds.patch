@@ -1,0 +1,66 @@
+nixarchy: the lock screen stays lit long enough to type a password.
+
+Upstream blanks the panel five seconds after input stops while locked
+(`idleMs: 5000`), and blanks again from the idle monitor at the same timeout.
+On this NVIDIA box every wake from a blank is a modeset plus the VT switch the
+driver forces, so the sequence reads as a lock screen that will not stay on --
+and the keystrokes typed into the panel while it is waking are the ones that
+arrive wrong or not at all (measured on waterbox, 2026-12-06: two rejected PAM
+attempts then a success, with the Qt text-input warnings at those seconds).
+
+Two changes, both in shell/plugins/lock/Service.qml:
+
+  * idleMs 5000 -> 60000. One property feeds both the Timer (line 861,
+    `interval: idleMs`) and the IdleMonitor (line 886,
+    `timeout: idleBlankTimer.idleMs / 1000`), so one edit covers both paths.
+  * Both `root.runBlank()` calls now also require the password field to be
+    empty (`root.enteredPassword.length === 0`, the root property declared at
+    line 50; `passwordText` is the LockView's, not the root's). Blanking under
+    someone halfway through typing is the same failure by another route.
+
+Not reported upstream (the owner carries fixes here); drop this when upstream
+lengthens the timeout or gates the blank on the field itself.
+
+--fuzz=0, so a reworded upstream block fails this build and says so.
+
+diff --git a/shell/plugins/lock/Service.qml b/shell/plugins/lock/Service.qml
+--- a/shell/plugins/lock/Service.qml
++++ b/shell/plugins/lock/Service.qml
+@@ -853,7 +853,13 @@
+ 
+   Timer {
+     id: idleBlankTimer
+-    readonly property int idleMs: 5000
++    // A minute, not upstream's five seconds. Waking a blanked panel on this
++    // NVIDIA box is a modeset plus the VT switch the driver forces, so a blank
++    // that lands five seconds after the user stops typing reads as a lock
++    // screen that will not stay lit -- and the keystrokes typed into the
++    // waking panel are the ones that arrive wrong. A minute is long enough to
++    // read the lock and type a password, short enough to still save the panel.
++    readonly property int idleMs: 60000
+     // A resume reaches this as soon as the kernel thaws, seconds before the
+     // panel lights (on NVIDIA it waits out a VT switch and a modeset), so the
+     // idle run-up blanked the lock just as it appeared.
+@@ -871,8 +877,11 @@
+       }
+       // Only a password check in flight should hold the display up. The
+       // fingerprint PAM stays armed for the whole lock, so gating on
+-      // `authenticating` here would keep the panel lit until unlock.
+-      if (root.lockRequested && !root.authenticatingPassword) root.runBlank()
++      // `authenticating` here would keep the panel lit until unlock. A field
++      // with text in it is the same case for a different reason: blanking
++      // under someone who is halfway through typing a password is the failure
++      // this lock screen was reported for.
++      if (root.lockRequested && !root.authenticatingPassword && root.enteredPassword.length === 0) root.runBlank()
+     }
+   }
+ 
+@@ -886,7 +895,7 @@
+     timeout: idleBlankTimer.idleMs / 1000
+     respectInhibitors: false
+     onIsIdleChanged: {
+-      if (isIdle && root.lockRequested && !root.authenticatingPassword && !idleBlankTimer.running) root.runBlank()
++      if (isIdle && root.lockRequested && !root.authenticatingPassword && root.enteredPassword.length === 0 && !idleBlankTimer.running) root.runBlank()
+     }
+   }
+ 
