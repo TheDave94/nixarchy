@@ -1473,6 +1473,21 @@ stdenvNoCC.mkDerivation (finalAttrs: {
                     # the Google ones -- and the Docker and Disk Usage launchers are simply
                     # absent from the launcher, and `omarchy webapp` can only add new ones.
                     install -d $out/share/applications $out/share/icons/hicolor/256x256/apps
+
+                    # The one entry the launcher keeps out of everything upstream ships.
+                    # Terminal, because omarchy's keybinds open the terminal through
+                    # xdg-terminal-exec and this tile is the one that names it; the browser
+                    # and the file manager are tiles their own packages already install
+                    # (firefox.desktop, folio.desktop), so they need nothing here.
+                    launcherVisible=" omarchy-terminal.desktop "
+
+                    # NoDisplay inserted inside the [Desktop Entry] group rather than
+                    # appended: an entry with trailing [Desktop Action ...] groups would
+                    # otherwise take the key into the wrong group and stay visible.
+                    hide_desktop() {
+                      grep -qx 'NoDisplay=true' "$1" && return 0
+                      sed -i '/^\[Desktop Entry\]/a NoDisplay=true' "$1"
+                    }
                     for desktop in ${src}/applications/*.desktop; do
                       base=$(basename "$desktop")
 
@@ -1496,8 +1511,47 @@ stdenvNoCC.mkDerivation (finalAttrs: {
                       # Entries named omarchy-* keep their name: no package ships one, and
                       # mimeapps lists and the dock's pins name them unprefixed.
                       case "$base" in
-                        omarchy-*.desktop) install -m644 "$desktop" "$out/share/applications/$base" ;;
-                        *) install -m644 "$desktop" "$out/share/applications/omarchy-$base" ;;
+                        omarchy-*.desktop) installed=$base ;;
+                        *) installed=omarchy-$base ;;
+                      esac
+                      install -m644 "$desktop" "$out/share/applications/$installed"
+
+                      # The launcher is not a catalogue of everything Omarchy can launch.
+                      # Upstream ships 22 web apps (HEY, Basecamp, X, YouTube, the Google
+                      # four, Zoom, Discord, Spotify, ...) plus tiles for its own agent,
+                      # browser and editor, and the dock pinned eight of the same apps.
+                      # What the launcher has to show is one terminal and the menu, and
+                      # nothing else it was not asked for.
+                      #
+                      # Hidden, not removed. mimeapps lists name these ids (omarchy-HEY
+                      # .desktop is the mailto default), the dock pins them, and the two
+                      # checks below refuse to ship a list or a pin that names an entry
+                      # that is not installed -- so the entry has to exist and resolve.
+                      # NoDisplay takes the tile out of the launcher and leaves every id
+                      # working, which is the whole of the complaint.
+                      case " $launcherVisible " in
+                        *" $installed "*) ;;
+                        *) hide_desktop "$out/share/applications/$installed" ;;
+                      esac
+                    done
+
+                    # The same entries again, from the tree's own applications/ directory.
+                    # omarchy-provision-user seeds it into ~/.local/share/applications on
+                    # first login and omarchy-refresh-applications re-copies it later, which
+                    # is where the second copy of every web app in the launcher comes from
+                    # (Basecamp twice, Discord twice, Files twice). NoDisplay travels with
+                    # the file, so a seeded or refreshed copy arrives hidden as well.
+                    # foot, imv and mpv are here too and are not prefixed above: their
+                    # packages install a visible entry of their own, and the seeded copy is
+                    # the duplicate.
+                    [ -d $out/share/omarchy/applications ] || {
+                      echo "the vendored tree has no applications/ directory; the launcher cut cannot hide the seeded copies" >&2
+                      exit 1
+                    }
+                    for desktop in $out/share/omarchy/applications/*.desktop; do
+                      case " $launcherVisible " in
+                        *" $(basename "$desktop") "*) ;;
+                        *) hide_desktop "$desktop" ;;
                       esac
                     done
 
@@ -1521,6 +1575,13 @@ stdenvNoCC.mkDerivation (finalAttrs: {
                           "$shell_json" > shell.json.tmp && mv shell.json.tmp "$shell_json"
                       fi
                     done
+                    # The dock pins are the launcher's complaint in another place: five of
+                    # the eight pinned the apps the launcher no longer shows (agent, omacalc,
+                    # omawrite, cliamp, Game Vibes), and a pin whose entry is hidden is a
+                    # tile that opens something the launcher says is not there. Files and
+                    # the terminal are the two that stay.
+                    ${jq}/bin/jq '.dock.pinned |= map(select(. == "folio" or . == "omarchy-terminal"))' \
+                      "$shell_json" > shell.json.tmp && mv shell.json.tmp "$shell_json"
                     pins=$(${jq}/bin/jq -r '.dock.pinned[]?' "$shell_json") || exit 1
                     for pin in $pins; do
                       app=$out/share/applications
